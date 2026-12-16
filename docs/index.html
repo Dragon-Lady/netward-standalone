@@ -44,7 +44,7 @@
   <main id="main">
     <section class="hero" id="top" aria-labelledby="hero-title">
       <div class="hero-copy">
-        <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span> Open-source alpha · v0.5.1</p>
+        <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span> Open-source alpha · v0.6.0</p>
         <h1 id="hero-title">Make bad traffic<br><span>take the long way.</span></h1>
         <p class="hero-subtitle">A local deception layer for small HTTP services.</p>
         <p class="hero-text">
@@ -158,13 +158,15 @@
         <p>
           Install Net Ward, download the example configuration, and point
           <code>upstream_target</code> at the service you want to protect.
-          The example file is not inside the pip package.
+          The proxy example lives in the repository. For a standalone listener,
+          use the <a href="https://github.com/Dragon-Lady/netward-standalone#honeypot-mode">honeypot example</a>
+          bundled with the package.
         </p>
       </div>
       <div class="code-stack">
         <div class="code-card">
           <span>Install</span>
-          <pre><code><b>$</b> python -m pip install --upgrade "netward&gt;=0.5.1"</code></pre>
+          <pre><code><b>$</b> python -m pip install --upgrade "netward&gt;=0.6.0"</code></pre>
         </div>
         <div class="code-card">
           <span>Configure</span>
@@ -262,7 +264,7 @@
         <h2>Reviewed, patched, and public about the edges.</h2>
         <p>
           Net Ward’s pre-launch review found three critical issues before v0.4.1 and closed
-          them before release. The current v0.5 line keeps the security policy, changelog,
+          them before release. The current v0.6 line keeps the security policy, changelog,
           tests, and known limitations public instead of asking operators to trust a badge.
         </p>
         <div class="proof-actions">
@@ -271,7 +273,7 @@
         </div>
       </div>
       <div class="metric-grid" aria-label="Release evidence">
-        <article><span>Current release</span><strong>v0.5.1</strong><p>Current supported alpha line.</p></article>
+        <article><span>Current release</span><strong>v0.6.0</strong><p>Current supported alpha line.</p></article>
         <article><span>CI matrix</span><strong>3×</strong><p>Python 3.10, 3.11, and 3.12.</p></article>
         <article><span>Pre-launch criticals</span><strong>3 closed</strong><p>Patched before public launch.</p></article>
         <article><span>Maintainer telemetry</span><strong>0</strong><p>No project analytics or traffic upload.</p></article>
@@ -305,13 +307,13 @@
 
     <section class="section limits" id="limits">
       <div class="limits-heading">
-        <p class="section-kicker">Known limits · v0.5.x</p>
+        <p class="section-kicker">Known limits · v0.6.x</p>
         <h2>Useful now.<br>Not pretending to be finished.</h2>
       </div>
       <div class="limits-list">
         <p><span>01</span> Static regex checks are best-effort; untrusted custom patterns still require review.</p>
         <p><span>02</span> Reverse-proxy source awareness requires manual <code>X-Forwarded-For</code> handling.</p>
-        <p><span>03</span> Windows database ACL enforcement is documented but not automatic in v0.5.x.</p>
+        <p><span>03</span> Windows database ACL enforcement is documented but not automatic in v0.6.x.</p>
         <p><span>04</span> Flood context is single-source; coordinated low-rate multi-source detection is future work.</p>
         <p><span>05</span> Continuous heavy-load operators should monitor RSS and restart on their chosen threshold.</p>
         <p><span>06</span> The probe log keeps 7 days or 10,000 rows. Reports cover that window and say so.</p>

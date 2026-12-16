@@ -20,17 +20,17 @@ Net Ward can [serve standalone decoys](#honeypot-mode). In its default mode it s
 
 **Website:** [dragon-lady.github.io/netward-standalone](https://dragon-lady.github.io/netward-standalone/)
 
-**Version 0.5.1** adds an exact, case-insensitive match for the
-`artex-recon/1.0` User-Agent to the scanner rule. Stop the proxy and back up
-its database before upgrading. Startup refreshes the bundled definitions and
-preserves operator settings and match history.
+**Version 0.6.0** adds [standalone honeypot mode](#honeypot-mode).
+Existing configurations still run as reverse proxies. Before upgrading,
+stop the listener and back up its database. Startup refreshes bundled
+definitions while preserving rule settings and match history.
 
 ---
 
 ## Quick Start
 
 ```bash
-python -m pip install --upgrade "netward>=0.5.1"
+python -m pip install --upgrade "netward>=0.6.0"
 # Create config.json in a directory owned by your user (not directly in /tmp).
 cat > config.json <<'JSON'
 {
@@ -44,7 +44,7 @@ JSON
 python -m netward --config config.json
 ```
 
-Version 0.5.1 or newer is the recommended baseline for new installations and
+Version 0.6.0 or newer is the recommended baseline for new installations and
 upgrades. Older releases remain available for reproducibility; new deployments
 should use the current release.
 
@@ -65,10 +65,8 @@ Net Ward listens on `listen_address` and forwards clean traffic to `upstream_tar
 Run a standalone HTTP listener with local decoys and no upstream service.
 The default proxy still requires a real service. A proxy outage never switches modes.
 
-**Preview.** Use the checkout containing this change and `python -m pip install .`
-until the feature ships. For an installed release containing the feature, use
-`python -m pip install --upgrade netward`. Use a private, writable directory
-and a separate database for each listener.
+Install the package with `python -m pip install --upgrade "netward>=0.6.0"`.
+Use a private, writable directory and a separate database for each listener.
 
 ```bash
 cat > honeypot.json <<'JSON'
@@ -612,7 +610,7 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes and planned refinements.
 
 **Net Ward is free and open source, and it stays that way.** Nothing is paywalled and no feature is held back for sponsors.
 
-If Net Ward is saving your service some grief and you'd like to help keep it tested and moving toward v0.5, support is **optional** and always appreciated:
+If Net Ward is saving your service some grief and you'd like to help keep it tested and maintained, support is **optional** and always appreciated:
 
 - [GitHub Sponsors](https://github.com/sponsors/Dragon-Lady)
 - [Buy Me a Coffee](https://buymeacoffee.com/dragonladytools)
@@ -635,4 +633,4 @@ If Net Ward is saving your service some grief and you'd like to help keep it tes
 
 ---
 
-*[Net Ward v0.5.1](CHANGELOG.md)*
+*[Net Ward v0.6.0](CHANGELOG.md)*
