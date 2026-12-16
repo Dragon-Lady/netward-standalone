@@ -580,14 +580,16 @@ def _make_handler(config: OperatorConfig, storage, session: aiohttp.ClientSessio
     return handle
 
 
-async def start_capture_loop(config: OperatorConfig, storage=None) -> None:
+async def start_capture_loop(config: OperatorConfig, storage=None, *, allow_permissive_db=False) -> None:
     """
-    Bind to config["listen_address"] and begin proxying to
-    config["upstream_target"]. Runs until cancelled.
+    Start the configured proxy or standalone listener until cancelled.
     Storage startup failures use read-only or no-persistence mode so the
     listener still starts; explicit configuration/security checks remain fatal.
     """
+    config = _operator.resolve_mode(config)
     _operator.validate_alert_config(config)
+    if config.get("mode") == "honeypot":
+        _operator.validate_storage_permissions(config, allow_permissive_db=allow_permissive_db)
     owns_storage = storage is None
     if storage is None:
         from netward.storage import Storage, UnavailableStorage
@@ -615,6 +617,11 @@ async def start_capture_loop(config: OperatorConfig, storage=None) -> None:
             _bootstrap.install_vendor_patterns(storage)
         except Exception as exc:
             _warn_storage("vendor seed", exc)
+
+        if config.get("mode") == "honeypot":
+            from netward.honeypot import serve_honeypot
+            await serve_honeypot(config, storage)
+            return
 
         timeout = _client_timeout_from_config(config)
         limit = _max_concurrency_from_config(config)

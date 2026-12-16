@@ -6,12 +6,12 @@
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](pyproject.toml)
 [![Status](https://img.shields.io/badge/status-alpha-orange.svg)](CHANGELOG.md)
 
-Net Ward sits in front of your HTTP service as a reverse proxy. Real traffic passes through untouched. Known probes and floods get harmless **mirror responses** that burn bot effort and never reach your app — no kernel hooks, no payloads, no retaliation, **fail-open by design**.
+Net Ward can [serve standalone decoys](#honeypot-mode). In its default mode it sits in front of your HTTP service as a reverse proxy. Real traffic passes through untouched. Known probes and floods get harmless **mirror responses** that burn bot effort and never reach your app — no kernel hooks, no payloads, no retaliation, **fail-open by design**.
 
 ### Why Net Ward
 
 - **Deflects, doesn't fight back.** Bots waste time on convincing-but-harmless mirrors; your upstream never sees the request.
-- **User-space and fail-open.** No kernel modules, no packet tampering. If classification or rendering fails, traffic passes through to upstream. Unmatched requests receive 503 when upstream cannot serve them. Storage failures use readable, cached, or bundled patterns while keeping the listener available.
+- **Fail-open proxy.** No kernel modules, no packet tampering. If classification or rendering fails, traffic passes through to upstream. Unmatched requests receive 503 when upstream cannot serve them. Storage failures use readable, cached, or bundled patterns while keeping the listener available.
 - **Drops in anywhere.** One Python process in front of any HTTP service. Point your load balancer at it and go.
 - **Honest by design.** No telemetry, no harvested credentials, operator owns every byte of local data. Apache-2.0.
 
@@ -60,7 +60,170 @@ Net Ward listens on `listen_address` and forwards clean traffic to `upstream_tar
 
 ---
 
+## Honeypot mode
+
+Run a standalone HTTP listener with local decoys and no upstream service.
+The default proxy still requires a real service. A proxy outage never switches modes.
+
+**Preview.** Use the checkout containing this change and `python -m pip install .`
+until the feature ships. For an installed release containing the feature, use
+`python -m pip install --upgrade netward`. Use a private, writable directory
+and a separate database for each listener.
+
+```bash
+cat > honeypot.json <<'JSON'
+{
+  "mode": "honeypot",
+  "node_id": "netward-honeypot",
+  "listen_address": "127.0.0.1:8080",
+  "storage_path": "netward-honeypot.db",
+  "honeypot_log_path": "netward-honeypot.jsonl",
+  "honeypot_log_max_bytes": 52428800,
+  "alert_channels": ["stdout"]
+}
+JSON
+netward --config honeypot.json
+```
+
+Alternatively, copy the example bundled with the package into a new directory.
+
+```bash
+python -c "from importlib import resources as r; from pathlib import Path; Path('honeypot.json').write_bytes(r.files('netward').joinpath('data/example_honeypot_config.json').read_bytes())"
+netward --config honeypot.json
+```
+
+In a second terminal in that directory, check a local decoy and its records.
+Writes happen in the background, so a record may appear shortly after the response.
+
+```bash
+curl -i http://127.0.0.1:8080/.env
+tail netward-honeypot.jsonl
+netward-cli --db netward-honeypot.db report
+```
+
+### Choosing the listener
+
+- Set `mode` to `honeypot`, or supply `--honeypot` when the config omits
+  `mode`. An explicit `proxy` conflicts with that flag. Remove `upstream_target`
+  entirely. Omit `listen_address` to use `127.0.0.1:8080`.
+- Use a numeric IP and port, such as `[::1]:8080`. The listener maps
+  `localhost` to IPv4 loopback. Binding elsewhere requires a deliberate
+  `--expose` or `"honeypot_expose": true` and prints a warning. The flags
+  can be combined as `netward --config honeypot.json --honeypot --expose`.
+  The address still comes from the config.
+- Keep mesh off and use only stdout for alerts. An empty channel list also
+  selects stdout. Pattern matches and flood starts generate local alerts,
+  deduplicated in SQLite when available. The listener creates no upstream client.
+  Report delivery with a honeypot config is disabled. **Keep proxy configs
+  separate.** The report command uses the supplied config to determine delivery
+  policy. Pairing a proxy config with a honeypot database could send a digest.
+
+### Responses and bounds
+
+| Request | Result |
+|---|---|
+| Enabled pattern | Existing local mirror with its configured status |
+| Unrecognized path | Same small 200 page on every path, which may make this listener recognizable |
+| HEAD | GET routing and headers, empty body |
+| POST | Same routing as GET. Submitting a decoy login displays the form again |
+| Other methods reaching the handler | 405 with `Allow: GET, HEAD, POST` |
+| Rule or rendering failure | Static 503 |
+| Raw or decoded path over 2,048 characters | 414 |
+| Declared body over 1 MiB | 413 before reading the body |
+| Admission limit reached | 429 |
+
+The scanner redirect ends locally at `/wp-admin/`, `/admin/login`,
+`/account/verify`, `/session/continue` or `/portal/status`. The landing page
+skips the scanner redirect rule so the same User-Agent can finish the visit.
+In proxy mode the last three paths still reach the application for ordinary
+clients when no rule matches.
+
+The listener reads up to 64 KiB of a body, without decompressing it. A longer
+stream, including chunked input without a declared length, receives the usual
+response with a truncation flag in the log. Response bodies are capped at
+64 KiB. Each connection serves one request with a five-second deadline that
+includes incomplete headers. A timeout or disconnect can close the connection
+before a response arrives.
+
+There are 32 active handler slots, a ten-second window of 60 attempts per peer
+and 600 admissions overall, and a history of up to 1,024 peers. These are
+starting limits, not a capacity guarantee. The HTTP parser uses 8,190-byte
+line and field limits and a 128-header limit. With aiohttp 3.14.5, parser
+rejections return 400 before the event log sees the request. The handler
+itself enforces and logs 413. Upgrade aiohttp if it lacks the header limit.
+
+### What stays on disk
+
+The JSONL file defaults to `netward-honeypot.jsonl` beside the database.
+Explicit relative paths start in the process working directory. Use a private
+directory. POSIX files use mode 0600. The log directory must never be
+world-writable, even with the separate `--allow-permissive-db` override.
+Rotation keeps three previous files (`.1` through `.3`). Each file defaults to
+50 MiB. Set `honeypot_log_max_bytes` large enough for a complete event.
+
+Each handled request queues a UTC time, peer IP, method, cleaned path (512
+characters), query presence, User-Agent (256 characters), outcome, rule ID,
+status, bytes read and truncation flag. POST records can also include up to
+ten form keys of 64 characters each. The peer comes from the connection.
+Forwarded addresses are ignored. The 512-entry queue drops excess events
+instead of waiting on disk. The next successful entry counts missed records
+in `dropped_logs_since_last`. Log errors produce at most one warning per minute.
+
+SQLite stores classified visits with the path, method, byte count and only
+User-Agent, Content-Type and Content-Length headers. Unmatched visits leave
+the probe counter unchanged. The listener discards body values, uploads,
+cookies, authorization headers and query text. Paths, form names, IPs and
+User-Agents may themselves contain sensitive data. Restrict access and set
+a retention policy. Database failures fall back to read-only rules or bundled
+defaults. The JSONL writer can still run without a writable database.
+
+### Docker
+
+Clone the repository for its Dockerfile. From the checkout, create the example
+config above. In a separate copy named `container.json`, set `listen_address`
+to `0.0.0.0:8080` and add `"honeypot_expose": true`. Docker needs that internal
+bind. Publish only on the host loopback interface. This example mounts a
+persistent directory writable by the image's service account.
+
+```bash
+docker build -t netward:local .
+mkdir -m 700 state
+sudo chown "$(docker run --rm --entrypoint id netward:local -u)" state
+docker run --rm -p 127.0.0.1:8080:8080 \
+  -v "$PWD/container.json:/etc/netward/config.json:ro" \
+  -v "$PWD/state:/state" -w /state netward:local
+```
+
+### systemd
+
+Create a dedicated unprivileged `netward` account and install the package in
+`/opt/netward` as a virtual environment. Give the account read access to
+`/etc/netward/honeypot.json`. Relative log and database paths use the state directory.
+
+```ini
+[Unit]
+Description=Standalone HTTP decoys
+
+[Service]
+User=netward
+StateDirectory=netward
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/netward
+UMask=0077
+ExecStart=/opt/netward/bin/netward --config /etc/netward/honeypot.json
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+---
+
 ## Configuration
+
+The following settings describe proxy mode.
 
 For a PyPI installation, use the minimal `config.json` above. The full
 `example_config.json` is a repository file, not an installed wheel resource.
@@ -389,7 +552,7 @@ upstream should not receive the request.
 
 ## Safety Model
 
-Net Ward is fail-open and user-space only:
+These fail-open rules apply to the reverse proxy. The standalone listener has no forwarding path.
 
 - No kernel hooks
 - No packet tampering outside normal HTTP responses
@@ -410,7 +573,7 @@ Login values are not a collected product. Sensitive headers (`Authorization`, `C
 Net Ward does not send telemetry to the project maintainers and does not use
 operator traffic for any external purpose.
 
-Because Net Ward is a live reverse proxy, it keeps operator-owned local records
+In reverse proxy mode Net Ward keeps operator-owned local records
 needed to detect and deflect DDoS, probe, and bot activity. Those records may
 include source IPs, timestamps, request paths, selected (redacted) headers,
 redacted query strings, request sizes, short redacted request-body snippets,

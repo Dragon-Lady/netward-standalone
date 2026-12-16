@@ -119,17 +119,13 @@ async def _fire(
 
 
 async def _drain_probe_log_tasks(baseline: set, timeout: float = 0.5) -> None:
-    """Wait for fire-and-forget `storage.probes_log` tasks to finish.
+    """Wait for worker calls started during this isolated proxy scenario.
 
-    capture._fire_and_forget schedules `to_thread(storage.probes_log, ...)`
-    on the running loop; we filter `asyncio.all_tasks()` for those specific
-    coroutines (by name) so aiohttp's connection-pool keepalives — which
-    look "new" but never finish — don't block us.
+    The coroutine repr of asyncio.to_thread does not identify the wrapped
+    function. Match the worker coroutine itself to exclude socket keepalives.
     """
     def is_probe_log(task: asyncio.Task) -> bool:
-        coro = task.get_coro()
-        # to_thread() wraps the call; the inner coro repr includes the func name
-        return "probes_log" in repr(coro)
+        return getattr(task.get_coro(), "cr_code", None) is asyncio.to_thread.__code__
 
     new_tasks = [
         t for t in asyncio.all_tasks()

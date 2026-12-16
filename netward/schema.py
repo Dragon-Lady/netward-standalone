@@ -343,6 +343,10 @@ class OperatorConfig(TypedDict, total=False):
     startup. Net Ward never modifies this file at runtime — operator
     changes require deliberate config updates."""
 
+    mode: Literal["proxy", "honeypot"]
+    honeypot_expose: bool
+    honeypot_log_path: str
+    honeypot_log_max_bytes: int
     node_id: str                         # immutable once assigned
     upstream_target: str                 # URL of service we're protecting
     listen_address: str                  # where Net Ward accepts traffic

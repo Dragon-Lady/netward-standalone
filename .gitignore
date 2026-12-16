@@ -46,3 +46,5 @@ tools/red_team/results*/
 .cursor/skills/verify-netward/evidence/
 .tmp-pip*/
 .tmp-pip-verify*/
+
+netward-honeypot.jsonl*

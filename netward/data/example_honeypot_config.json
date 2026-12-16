@@ -1,0 +1,9 @@
+{
+  "mode": "honeypot",
+  "node_id": "netward-honeypot",
+  "listen_address": "127.0.0.1:8080",
+  "storage_path": "netward-honeypot.db",
+  "honeypot_log_path": "netward-honeypot.jsonl",
+  "honeypot_log_max_bytes": 52428800,
+  "alert_channels": ["stdout"]
+}

@@ -37,6 +37,7 @@ managed cloud). The supported channels are stdout, email, Slack, and ntfy.
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import smtplib
@@ -81,7 +82,68 @@ class ValidationError(ValueError):
     """Raised when an operator-editable config file is invalid."""
 
 
-def load_config(path: str) -> OperatorConfig:
+def honeypot_address(config: OperatorConfig) -> tuple[str, int]:
+    address = config.get("listen_address")
+    if not isinstance(address, str):
+        raise ValidationError("invalid listen_address")
+    host, _, port = address.rpartition(":")
+    if host == "localhost":
+        host = "127.0.0.1"
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    try:
+        ip = ipaddress.ip_address(host)
+        if "%" in host or not port.isdecimal() or not 1 <= int(port) <= 65535:
+            raise ValueError
+    except ValueError:
+        raise ValidationError("listen_address requires a numeric IP and port") from None
+    if not ip.is_loopback and not config.get("honeypot_expose"):
+        raise ValidationError("non-loopback honeypot requires --expose or honeypot_expose: true")
+    return str(ip), int(port)
+
+
+def resolve_mode(config: OperatorConfig, *, honeypot=False, expose=False) -> OperatorConfig:
+    """Resolve once at config load and validate direct listener calls too."""
+    mode = config.get("mode", "honeypot" if honeypot else "proxy")
+    if mode not in ("proxy", "honeypot"):
+        raise ValidationError("mode must be proxy or honeypot")
+    if mode == "proxy":
+        if honeypot or expose:
+            raise ValidationError("--honeypot and --expose conflict with proxy mode")
+        return config
+
+    config = dict(config, mode="honeypot")
+    if config.get("upstream_target") not in (None, ""):
+        raise ValidationError("remove upstream_target for honeypot mode")
+    if config.get("mesh_enabled") or any(c != "stdout" for c in _normalized_alert_channels(config)):
+        raise ValidationError("honeypot mode allows only stdout alerts and requires mesh off")
+    if not isinstance(config.get("honeypot_expose", False), bool):
+        raise ValidationError("honeypot_expose must be a boolean")
+    if expose:
+        config["honeypot_expose"] = True
+    config.setdefault("listen_address", "127.0.0.1:8080")
+    honeypot_address(config)
+    cap = config.setdefault("honeypot_log_max_bytes", 50 * 1024 * 1024)
+    if type(cap) is not int or cap < 1:
+        raise ValidationError("honeypot_log_max_bytes must be a positive integer")
+    if config.get("honeypot_log_body_snippet_bytes", 0) != 0:
+        raise ValidationError("honeypot mode discards all submitted values")
+    db = config.setdefault("storage_path", "netward-honeypot.db")
+    if not isinstance(db, str) or not db.strip():
+        raise ValidationError("invalid storage_path")
+    log = config.setdefault("honeypot_log_path", str(Path(db).parent / "netward-honeypot.jsonl"))
+    if not isinstance(log, str) or not log.strip():
+        raise ValidationError("invalid honeypot_log_path")
+    database = Path(db).resolve()
+    protected = {str(database) + ext for ext in ("", "-wal", "-shm", "-journal")}
+    for suffix in ("", ".1", ".2", ".3"):
+        path = Path(log + suffix)
+        if path.is_symlink() or str(path.resolve()) in protected:
+            raise ValidationError("honeypot log needs its own regular file and rotation paths")
+    return config
+
+
+def load_config(path: str, *, honeypot=False, expose=False) -> OperatorConfig:
     """Read and validate an operator config file.
 
     The standalone build intentionally supports JSON only so the package stays
@@ -102,6 +164,7 @@ def load_config(path: str) -> OperatorConfig:
     if not isinstance(raw, dict):
         raise ValidationError("config root must be an object")
 
+    raw = resolve_mode(raw, honeypot=honeypot, expose=expose)
     _validate_required_fields(raw)
     _validate_alert_channels(raw)
     validate_alert_config(raw)
@@ -131,6 +194,10 @@ def validate_storage_permissions(
         )
         return
 
+    if config.get("mode") == "honeypot":
+        directory = Path(config["honeypot_log_path"]).parent
+        if directory.exists() and _is_world_writable(directory):
+            raise ValidationError("honeypot log directory is world-writable")
     target = _storage_permission_target(config.get("storage_path"))
     if not _is_world_writable(target):
         return
@@ -293,6 +360,7 @@ def _validate_required_fields(config: dict) -> None:
     missing = sorted(
         field
         for field in _REQUIRED_CONFIG_FIELDS
+        if field != "upstream_target" or config.get("mode") != "honeypot"
         if not str(config.get(field, "")).strip()
     )
     if missing:

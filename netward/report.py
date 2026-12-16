@@ -230,6 +230,8 @@ def send_digest(report: dict[str, Any], config_path: str) -> list[str]:
     from netward.operator_layer import deliver_alert, load_config
 
     config = load_config(config_path)
+    if config.get("mode") == "honeypot":
+        raise ReportError("report --send is disabled in honeypot mode")
     body = render(report, "text")
     if len(body) > DIGEST_CHAR_LIMIT:
         body = body[: DIGEST_CHAR_LIMIT - 40].rstrip() + "\n…(truncated for alert delivery)\n"

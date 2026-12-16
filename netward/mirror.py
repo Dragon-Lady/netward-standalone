@@ -1,5 +1,5 @@
 """
-Net Ward — Mirror Layer (placeholder, not yet implemented)
+Net Ward — Mirror Layer
 
 Responsibility: when classify says "fire mirror", build and return a
 plausible-looking response so the bot believes its probe succeeded and

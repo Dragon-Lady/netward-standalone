@@ -3,6 +3,15 @@
 All notable changes to Net Ward are documented here.
 Format follows Keep a Changelog. Versioning is semver.
 
+## [0.6.0] - Unreleased
+
+### Added
+
+- Standalone honeypot mode serves local decoys without an upstream. It defaults
+  to loopback, requires explicit exposure and keeps alerts local.
+- Bounded request handling, rotating JSONL events, reduced SQLite metadata
+  and a packaged example configuration for the standalone listener.
+
 ## [0.5.1] - 2026-11-24
 
 ### Added
