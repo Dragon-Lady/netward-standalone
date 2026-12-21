@@ -3,7 +3,7 @@
 All notable changes to Net Ward are documented here.
 Format follows Keep a Changelog. Versioning is semver.
 
-## [0.6.1] - Unreleased
+## [0.6.1] - 2026-12-20
 
 ### Privacy and reliability
 
