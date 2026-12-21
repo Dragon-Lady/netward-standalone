@@ -5,6 +5,8 @@ import os
 import socket
 import sqlite3
 import stat
+import subprocess
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -13,9 +15,48 @@ import pytest
 
 from netward import bootstrap, capture, cli, honeypot as hp, mirror, operator_layer as op
 from netward import honeypot_log as logs
+from netward.report import build_report
 from netward.storage import Storage
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "netward/data/example_honeypot_config.json"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="SIGTERM shutdown")
+def test_installed_listener():
+    # Run outside the checkout's import path, with the installed console scripts.
+    subprocess.run([sys.executable, "-I", Path(__file__).with_name("standalone_smoke.py")],
+                   check=True, timeout=35)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_new_database_and_live_sidecars_private(tmp_path):
+    db = tmp_path / "private.db"
+    old = os.umask(0)
+    try:
+        with Storage(db):
+            for suffix in ("", "-wal", "-shm"):
+                assert stat.S_IMODE(Path(str(db) + suffix).stat().st_mode) == 0o600
+    finally:
+        os.umask(old)
+    db.chmod(0o640)
+    with Storage(db):
+        assert stat.S_IMODE(db.stat().st_mode) == 0o640
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("original", ["honeypot", "proxy"])
+async def test_database_cannot_switch_listener_mode(tmp_path, original):
+    db = tmp_path / "events.db"
+    with Storage(db) as storage:
+        assert storage.bind_listener(original) == original
+    cfg = config(tmp_path) if original == "proxy" else {
+        "node_id": "test", "storage_path": str(db), "upstream_target": "http://127.0.0.1:9",
+        "listen_address": "127.0.0.1:0",
+    }
+    with pytest.raises(op.ValidationError, match="separate database"):
+        await asyncio.wait_for(capture.start_capture_loop(cfg), timeout=3)
+    with Storage(db) as storage:
+        assert storage.bind_listener(original) == original
 
 
 def config(tmp_path, **changes):
@@ -137,6 +178,30 @@ async def listener(tmp_path, monkeypatch, **changes):
             with pytest.raises(asyncio.CancelledError):
                 await task
             assert not attempts
+
+
+@pytest.mark.asyncio
+async def test_live_honeypot_mode_follows_database(tmp_path, monkeypatch):
+    db = tmp_path / "events.db"
+    async with listener(tmp_path, monkeypatch) as (client, base):
+        assert (await client.get(base + "/ordinary")).status == 200
+        assert build_report(str(db))["listener_mode"] == "honeypot"
+        if os.name == "posix":
+            link = tmp_path / "renamed.db"
+            link.symlink_to(db)
+            assert build_report(str(link))["listener_mode"] == "honeypot"
+    renamed = db.rename(tmp_path / "archive.db")
+    assert build_report(str(renamed))["listener_mode"] == "honeypot"
+
+
+def test_read_only_legacy_rules_remain_local(tmp_path):
+    db = tmp_path / "legacy.db"
+    with Storage(db) as storage:
+        bootstrap.install_vendor_patterns(storage)
+    with Storage.open_readonly(db) as reader:
+        assert reader.bind_listener("proxy") is None
+        assert reader.patterns_active()
+    assert build_report(str(db))["listener_mode"] is None
 
 
 @pytest.mark.asyncio
@@ -372,6 +437,15 @@ def test_report(tmp_path, monkeypatch, capsys):
         cli.main(args + ["--send", "--config", str(EXAMPLE)])
     assert exc.value.code != 0
     assert "disabled in honeypot" in capsys.readouterr().err
+    proxy = tmp_path / "proxy.json"
+    proxy.write_text(json.dumps(dict(node_id="test", listen_address="127.0.0.1:8080",
+                                     upstream_target="http://127.0.0.1:9")))
+    # A pre-upgrade database has no marker. Merely opening or reporting it
+    # must never opt it into delivery.
+    with pytest.raises(SystemExit) as exc:
+        cli.main(args + ["--send", "--config", str(proxy)])
+    assert exc.value.code != 0
+    assert "marked by a proxy listener" in capsys.readouterr().err
 
 
 @pytest.mark.asyncio

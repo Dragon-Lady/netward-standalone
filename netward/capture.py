@@ -612,6 +612,14 @@ async def start_capture_loop(config: OperatorConfig, storage=None, *, allow_perm
 
     session = runner = dispatcher = recovery_task = None
     try:
+        mode = config.get("mode", "proxy")
+        # Check before seeding rules or replaying pending alerts. Older
+        # read-only databases can still supply rules without exporting data.
+        bound = storage.bind_listener(mode) if hasattr(storage, "bind_listener") else None
+        if bound is not None and bound != mode:
+            raise _operator.ValidationError(
+                "database belongs to a different or unknown listener mode; use a separate database"
+            )
         try:
             from netward import bootstrap as _bootstrap
             _bootstrap.install_vendor_patterns(storage)
@@ -626,10 +634,14 @@ async def start_capture_loop(config: OperatorConfig, storage=None, *, allow_perm
         timeout = _client_timeout_from_config(config)
         limit = _max_concurrency_from_config(config)
         connector = aiohttp.TCPConnector(limit=limit)
-        session = aiohttp.ClientSession(connector=connector, timeout=timeout)
+        # The connector is shared by all visitors. Forward their Cookie
+        # headers directly and never replay a previous visitor's session.
+        session = aiohttp.ClientSession(connector=connector, timeout=timeout,
+                                        cookie_jar=aiohttp.DummyCookieJar())
         _proxy_handler = _make_handler(config, storage, session)
         dispatcher = _proxy_handler.alert_dispatcher
-        recovery_task = asyncio.create_task(dispatcher.recover_pending())
+        if bound == "proxy":
+            recovery_task = asyncio.create_task(dispatcher.recover_pending())
 
         @web.middleware
         async def catch_all(request: web.Request, handler) -> web.Response:

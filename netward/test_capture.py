@@ -766,6 +766,45 @@ async def _spin_upstream(handler) -> tuple[web.AppRunner, int]:
 
 
 @pytest.mark.asyncio
+async def test_listener_does_not_replay_upstream_cookies(tmp_path, monkeypatch):
+    seen = []
+
+    async def echo(request):
+        seen.append(request.headers.get("Cookie"))
+        response = web.Response(text="ok")
+        if len(seen) == 1:
+            response.set_cookie("session", "first")
+        return response
+
+    runner, port = await _spin_upstream(echo)
+    # Cookie jars ignore numeric hosts by default. Use a local hostname.
+    cfg = dict(_config(f"http://localhost:{port}"), listen_address="127.0.0.1:0",
+               storage_path=str(tmp_path / "proxy.db"))
+    ready = asyncio.get_running_loop().create_future()
+    start = web.TCPSite.start
+
+    async def started(site):
+        await start(site)
+        ready.set_result(site._server.sockets[0].getsockname()[1])
+
+    monkeypatch.setattr(web.TCPSite, "start", started)
+    task = asyncio.create_task(cap_mod.start_capture_loop(cfg))
+    try:
+        url = f"http://127.0.0.1:{await asyncio.wait_for(ready, 5)}/"
+        for i, headers in enumerate(({}, {}, {"Cookie": "session=third"})):
+            async with aiohttp.ClientSession() as client:
+                async with client.get(url, headers=headers) as reply:
+                    assert await reply.text() == "ok"
+                    if i == 0:
+                        assert reply.cookies["session"].value == "first"
+        assert seen == [None, None, "session=third"]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await runner.cleanup()
+
+
+@pytest.mark.asyncio
 async def test_upstream_timeout_returns_503(mock_storage, caplog):
     """Hung upstream must not pin the worker or appear healthy."""
 

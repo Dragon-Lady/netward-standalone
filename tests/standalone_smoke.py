@@ -61,6 +61,17 @@ def smoke(root):
             proc.wait()
             raise
     assert code == 0
+    report = [binary.with_name("netward-cli"), "--db", config["storage_path"], "report"]
+    local = subprocess.run(report + ["--format", "json"], cwd=root, capture_output=True,
+                           check=True, timeout=5)
+    assert json.loads(local.stdout)["listener_mode"] == "honeypot"
+    cfg.write_text(json.dumps({"node_id": "proxy", "listen_address": "127.0.0.1:8080",
+                               "upstream_target": "http://127.0.0.1:9",
+                               "storage_path": config["storage_path"], "alert_channels": ["stdout"]}))
+    denied = subprocess.run(report + ["--send", "--config", cfg], cwd=root,
+                            capture_output=True, timeout=5)
+    assert denied.returncode and not denied.stdout and b"marked by a proxy listener" in denied.stderr
+    print("Local report readable, proxy-config delivery denied")
     hits = [json.loads(line) for line in (root / config["honeypot_log_path"]).read_text().splitlines()]
     with sqlite3.connect(root / config["storage_path"]) as conn:
         rows = conn.execute("SELECT request_json, pattern_id, upstream_passed FROM probes ORDER BY rowid").fetchall()

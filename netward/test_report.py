@@ -196,6 +196,8 @@ def test_report_does_not_change_the_database(tmp_path):
 def test_send_delivers_once_under_slack_limit(tmp_path, monkeypatch):
     now = time.time()
     db = _seed(tmp_path, now=now)
+    with Storage(db) as storage:
+        storage.bind_listener("proxy")
     report = build_report(str(db), now=now)
     calls = []
 

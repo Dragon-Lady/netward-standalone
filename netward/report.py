@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from netward.schema import PROBE_MAX_ROWS, PROBE_RETENTION_SECS
+from netward.storage import listener_mode
 
 # Incoming Slack webhook `text` is limited to 40,000 characters. Stay
 # far under that so a digest is one delivery, not a split or a failure.
@@ -127,7 +128,7 @@ def _iso(ts: Optional[float]) -> Optional[str]:
 
 
 def _open_readonly(db_path: str) -> sqlite3.Connection:
-    path = Path(db_path)
+    path = Path(db_path).resolve()
     if not path.is_file():
         raise ReportError(f"database not found: {db_path}")
     # A running proxy keeps a WAL file. mode=ro reads those frames and
@@ -135,7 +136,7 @@ def _open_readonly(db_path: str) -> sqlite3.Connection:
     # away, immutable=1 avoids creating a new sidecar on open.
     wal = Path(str(path) + "-wal")
     query = "mode=ro" if wal.exists() else "mode=ro&immutable=1"
-    uri = path.resolve().as_uri() + "?" + query
+    uri = path.as_uri() + "?" + query
     try:
         conn = sqlite3.connect(uri, uri=True)
     except sqlite3.Error as exc:
@@ -189,6 +190,8 @@ def build_report(
     clock = now if now is not None else datetime.now(timezone.utc).timestamp()
     conn = _open_readonly(db_path)
     try:
+        conn.execute("BEGIN")
+        mode = listener_mode(conn)
         if not _table_exists(conn, "probes"):
             return _empty_report(selected)
         probes = _load_probes(conn, since, until)
@@ -196,7 +199,9 @@ def build_report(
         alerts = _load_alerts(conn, since, until) if _table_exists(conn, "alerts") else []
     finally:
         conn.close()
-    return _assemble(probes, patterns, alerts, top_n=top_n, family=selected, now=clock)
+    report = _assemble(probes, patterns, alerts, top_n=top_n, family=selected, now=clock)
+    report["listener_mode"] = mode
+    return report
 
 
 def render(report: dict[str, Any], fmt: str) -> str:
@@ -232,6 +237,8 @@ def send_digest(report: dict[str, Any], config_path: str) -> list[str]:
     config = load_config(config_path)
     if config.get("mode") == "honeypot":
         raise ReportError("report --send is disabled in honeypot mode")
+    if report.get("listener_mode") != "proxy":
+        raise ReportError("report --send requires a database marked by a proxy listener")
     body = render(report, "text")
     if len(body) > DIGEST_CHAR_LIMIT:
         body = body[: DIGEST_CHAR_LIMIT - 40].rstrip() + "\n…(truncated for alert delivery)\n"

@@ -3,6 +3,20 @@
 All notable changes to Net Ward are documented here.
 Format follows Keep a Changelog. Versioning is semver.
 
+## [0.6.1] - Unreleased
+
+### Privacy and reliability
+
+- The proxy forwards each visitor's cookies without retaining a shared cookie
+  jar. The minimum aiohttp version is now 3.14.4.
+- New POSIX databases start with owner-only permissions. Existing files keep
+  their access settings.
+- The first writable listener start records its mode. Use the original mode
+  when upgrading and separate databases for each listener. Honeypot and
+  unmarked databases support local reports only, even with a proxy config.
+- The test suite exercises the installed listener and report commands.
+  Clarified path and streaming limits and set the async fixture loop scope.
+
 ## [0.6.0] - 2026-12-16
 
 ### Added

@@ -38,6 +38,7 @@ interface and a swap is mechanical.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -226,6 +227,18 @@ class StorageError(Exception):
     """Raised on storage layer errors that callers should surface."""
 
 
+def listener_mode(conn: sqlite3.Connection) -> Optional[str]:
+    """Legacy and management-only databases have no listener identity."""
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='_listener_mode'"
+    ).fetchone():
+        return None
+    rows = conn.execute("SELECT mode FROM _listener_mode LIMIT 2").fetchall()
+    if len(rows) != 1 or rows[0][0] not in ("proxy", "honeypot"):
+        return "unknown"
+    return rows[0][0]
+
+
 class UnavailableStorage:
     """Explicit no-persistence mode; the capture layer owns in-memory defaults."""
 
@@ -255,6 +268,17 @@ class Storage:
         self.probe_retention_secs = float(probe_retention_secs)
         self.probe_max_rows = int(probe_max_rows)
         self._lock = threading.Lock()
+        self._readonly = False
+        # Create privately from the first byte. SQLite derives the WAL and
+        # shared-memory permissions from this file. Never chmod existing paths.
+        if os.name == "posix" and self.db_path not in ("", ":memory:"):
+            try:
+                fd = os.open(self.db_path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+            except FileExistsError:
+                if Path(self.db_path).is_symlink() and not Path(self.db_path).exists():
+                    raise StorageError("database symlink has no target")
+            else:
+                os.close(fd)
         self._conn = sqlite3.connect(
             self.db_path,
             check_same_thread=False,
@@ -279,6 +303,7 @@ class Storage:
         read a checked private snapshot; never mark the live file immutable.
         """
         obj = cls.__new__(cls)
+        obj._readonly = True
         obj.db_path = str(db_path)
         obj.probe_retention_secs = float(PROBE_RETENTION_SECS)
         obj.probe_max_rows = int(PROBE_MAX_ROWS)
@@ -310,6 +335,31 @@ class Storage:
             obj.close()
             raise
         return obj
+
+    def bind_listener(self, mode: str) -> Optional[str]:
+        """Record the first listener's mode once, before storing any events."""
+        with self._lock:
+            current = listener_mode(self._conn)
+            if current is not None or self._readonly:
+                return current
+            try:
+                # Publish the marker atomically, even if two listeners start
+                # together. The first writer wins and cannot be overwritten.
+                with self._conn:
+                    self._conn.execute("BEGIN IMMEDIATE")
+                    if listener_mode(self._conn) is None:
+                        self._conn.execute(
+                            "CREATE TABLE _listener_mode ("
+                            "id INTEGER PRIMARY KEY CHECK(id=1), "
+                            "mode TEXT NOT NULL CHECK(mode IN ('proxy','honeypot')))"
+                        )
+                        self._conn.execute("INSERT INTO _listener_mode VALUES (1, ?)", (mode,))
+            except sqlite3.OperationalError:
+                # Opening a read-only WAL can succeed until the first write.
+                # Retain saved rules without appending unmarked events.
+                self._conn.execute("PRAGMA query_only=ON")
+                self._readonly = True
+            return listener_mode(self._conn)
 
     @staticmethod
     def _readonly_connection(path: Path, *, immutable: bool = False):

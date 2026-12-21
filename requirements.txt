@@ -1,7 +1,7 @@
 # Net Ward runtime dependencies
 
 # Async HTTP server + client for the reverse-proxy capture layer
-aiohttp>=3.9
+aiohttp>=3.14.4
 
 # ed25519 signing/verification — reserved for the mesh layer (targeted v0.5).
 # Net Ward v0.4 ships single-node only and does not exercise pynacl;
